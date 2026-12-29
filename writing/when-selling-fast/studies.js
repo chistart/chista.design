@@ -1,242 +1,276 @@
 (() => {
 'use strict';
-const PAPER = '#1D2A52', PAPER2 = '#24346A', NIGHT = '#141D3D', INK = '#F1E9D6', SOFT = '#CFC6B2', MUTE = '#A3ABC6', GOLD = '#D3AC55', SEAL = '#B0322A';
-const PAL = ['#B0322A', '#D9A441', '#2F7F7A', '#E3A9A0', '#6E8B5E', '#C96A2B', '#3F5BA9', '#F1E9D6'];
-const TAU = Math.PI * 2;
-const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const { RM, TAU, clamp, mix, ease, rng, Spring, h, stage, count, rr } = window.Lab;
+const INK = '#F1E9D6', SOFT = '#CFC6B2', MUTE = '#A3ABC6', GOLD = '#D3AC55', NIGHT = '#141D3D', SEAL = '#B0322A';
+const CREAM = '#F2ECDF', DARK = '#1C1A17';
 
-function rng(seed) { let a = seed >>> 0 || 1; return () => { a ^= a << 13; a >>>= 0; a ^= a >> 17; a ^= a << 5; a >>>= 0; return a / 4294967296; }; }
-function mount(el, ratio) {
-  const host = el.querySelector('.cv'), c = document.createElement('canvas'), x = c.getContext('2d');
-  host.appendChild(c);
-  const st = { c, x, w: 0, h: 0, draw: () => {} };
-  const fit = () => {
-    const w = host.clientWidth, h = Math.round(Math.min(w * ratio(w), innerHeight * 0.78)), d = Math.min(2, devicePixelRatio || 1);
-    c.width = w * d; c.height = h * d; c.style.width = w + 'px'; c.style.height = h + 'px';
-    x.setTransform(d, 0, 0, d, 0, 0); st.w = w; st.h = h; st.draw();
-  };
-  new ResizeObserver(fit).observe(host);
-  st.fit = fit;
-  return st;
+const GRAIN = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 200; const x = c.getContext('2d'), d = x.createImageData(200, 200), r = rng(9);
+  for (let i = 0; i < 40000; i++) { const v = 160 + (r() - .5) * 70; d.data[i * 4] = d.data[i * 4 + 1] = d.data[i * 4 + 2] = v; d.data[i * 4 + 3] = 255; }
+  x.putImageData(d, 0, 0); return c;
+})();
+function card(cx, x, y, w, hh, col = CREAM) {
+  cx.save(); cx.shadowColor = 'rgba(0,0,0,.35)'; cx.shadowBlur = 28; cx.shadowOffsetY = 14; cx.fillStyle = col; cx.fillRect(x, y, w, hh); cx.restore();
 }
-const label = (x, t, px, py, size, col, align, weight) => {
-  x.font = `${weight || 500} ${size}px 'Inter Tight', 'Helvetica Neue', Arial, sans-serif`;
-  x.fillStyle = col; x.textAlign = align || 'left'; x.textBaseline = 'alphabetic'; x.fillText(t, px, py);
-};
+function grain(cx, x, y, w, hh, a = .16) { cx.save(); cx.beginPath(); cx.rect(x, y, w, hh); cx.clip(); cx.globalCompositeOperation = 'multiply'; cx.globalAlpha = a; for (let i = 0; i < w; i += 200) for (let j = 0; j < hh; j += 200) cx.drawImage(GRAIN, x + i, y + j); cx.restore(); }
 
-/* the hollow template: one look, four knobs */
-function hollow(x, cx, cy, s, p) {
-  const r = rng(7);
-  const hue = p.hue, n = p.count, sz = p.size, rot = p.rot;
-  x.save(); x.translate(cx, cy);
-  x.fillStyle = '#F4EEDF'; x.fillRect(-s / 2, -s / 2, s, s);
-  x.beginPath(); x.rect(-s / 2, -s / 2, s, s); x.clip();
-  const g = x.createLinearGradient(-s / 2, -s / 2, s / 2, s / 2);
-  g.addColorStop(0, `hsl(${hue},62%,58%)`); g.addColorStop(1, `hsl(${(hue + 60) % 360},62%,46%)`);
-  x.fillStyle = g; x.beginPath(); x.arc(0, 0, s * 0.3 * sz, 0, TAU); x.fill();
-  x.rotate(rot);
-  for (let i = 0; i < n; i++) {
-    const a = i / n * TAU, d = s * (0.2 + 0.18 * sz);
-    x.fillStyle = `hsl(${(hue + 180 + i * 7) % 360},55%,${40 + r() * 20}%)`;
-    x.beginPath(); x.ellipse(Math.cos(a) * d, Math.sin(a) * d, s * 0.05 * sz, s * 0.022 * sz, a, 0, TAU); x.fill();
+const BLOT = new Map();
+function blot(col, R, seed) {
+  const d = Math.min(devicePixelRatio || 1, 2), px = Math.max(6, Math.round(R * 2.6 * d)), key = col + px + '|' + (seed % 6);
+  let c = BLOT.get(key); if (c) return c;
+  c = document.createElement('canvas'); c.width = c.height = px; const x = c.getContext('2d'), r = rng(seed % 6 + 3), m = px / 2, rr0 = px / 2.6;
+  for (let L = 0; L < 5; L++) {
+    x.beginPath(); const ph = r() * TAU;
+    for (let q = 0; q <= 40; q++) { const a = q / 40 * TAU, w = 1 + .09 * Math.sin(a * 3 + ph) + .05 * Math.sin(a * 5 + ph * 2) + (r() - .5) * .04, xx = m + Math.cos(a) * rr0 * w, yy = m + Math.sin(a) * rr0 * w; q ? x.lineTo(xx, yy) : x.moveTo(xx, yy); }
+    x.closePath(); x.globalAlpha = L ? .17 : .5; x.fillStyle = col; x.fill();
   }
-  x.strokeStyle = 'rgba(29,42,82,.55)'; x.lineWidth = Math.max(1, s * 0.006);
-  for (let k = -3; k <= 3; k++) { x.beginPath(); x.moveTo(-s, k * s * 0.09); x.lineTo(s, k * s * 0.09 + s * 0.2); x.stroke(); }
-  x.restore();
+  x.globalAlpha = .4; x.strokeStyle = col; x.lineWidth = Math.max(.6, px * .02); x.stroke();
+  BLOT.set(key, c); return c;
 }
 
 /* Study 1: the copy and the clock */
-function clock(el) {
-  const stops = ['1 day', '1 week', '1 month', '3 months', '6 months', '1 year', '2 years', '3 years'];
-  const inp = el.querySelector('input'), val = el.querySelector('.val');
-  let t = 0, goal = 0, raf = 0;
-  const st = mount(el, w => w < 640 ? 1.25 : 0.5);
-  function tree(x, ox, oy, len, ang, depth, P, r, out) {
-    const ex = ox + Math.cos(ang) * len, ey = oy + Math.sin(ang) * len;
-    out.push([ox, oy, ex, ey, depth]);
-    if (depth >= P.depth) return;
-    const k = P.kids;
+function growTree(seed, P) {
+  const r = rng(seed), segs = [];
+  function br(x, y, len, ang, dep, t0) {
+    const bend = (r() - .5) * .5 * P.wild, ex = x + Math.cos(ang) * len, ey = y + Math.sin(ang) * len;
+    const dur = .55 / (P.depth + 1) * (1.4 - dep * .08);
+    segs.push({ x, y, ex, ey, mx: (x + ex) / 2 + Math.cos(ang + Math.PI / 2) * len * bend, my: (y + ey) / 2 + Math.sin(ang + Math.PI / 2) * len * bend, w: P.w * Math.pow(.66, dep), dep, t0, dur, tip: dep === P.depth, c: P.pal[(r() * P.pal.length) | 0], s: (r() * 999) | 0 });
+    if (dep >= P.depth) return;
+    const k = dep < 1 ? 2 : P.kids + (r() < P.extra ? 1 : 0);
     for (let i = 0; i < k; i++) {
-      const sp = (i - (k - 1) / 2) * P.spread + (r() - 0.5) * P.jit;
-      tree(x, ex, ey, len * (P.shrink + (r() - 0.5) * 0.08), ang + sp + P.lean, depth + 1, P, r, out);
+      const sp = (i - (k - 1) / 2) * P.spread + (r() - .5) * P.jit;
+      br(ex, ey, len * (P.shrink + (r() - .5) * .14), ang + sp + P.lean, dep + 1, t0 + dur);
     }
   }
-  function drawOrganism(x, cx, cy, S, P, mode) {
-    const r = rng(P.seed), segs = [];
-    tree(x, cx, cy + S * 0.42, S * 0.24, -Math.PI / 2, 0, P, r, segs);
-    x.lineCap = 'round';
-    if (mode.flat > 0) {
-      x.globalAlpha = mode.flat; x.strokeStyle = mode.flatCol;
-      for (const [a, b, c, d, dep] of segs) { x.lineWidth = Math.max(2, S * 0.05 / (1 + dep * 0.55)); x.beginPath(); x.moveTo(a, b); x.lineTo(c, d); x.stroke(); }
-      for (const [, , c, d, dep] of segs) if (dep === P.depth) { x.fillStyle = mode.flatCol; x.beginPath(); x.arc(c, d, S * 0.028, 0, TAU); x.fill(); }
-      x.globalAlpha = 1;
+  br(0, 0, P.len, -Math.PI / 2, 0, 0);
+  const end = Math.max(...segs.map(s => s.t0 + s.dur));
+  segs.forEach(s => { s.t0 = s.t0 / end * .88; s.dur = s.dur / end * .88; });
+  return segs;
+}
+function drawTree(cx, segs, ox, oy, S, g, o) {
+  const sway = o.sway || 0;
+  cx.lineCap = 'round';
+  for (const s of segs) {
+    const p = clamp((g - s.t0) / s.dur, 0, 1); if (p <= 0) continue;
+    const a = sway * (s.dep + 1) * .012;
+    const X = v => ox + v[0] * S + a * (-(v[1])) * S * .2, Y = v => oy + v[1] * S;
+    const P0 = [s.x, s.y], P1 = [s.mx, s.my], P2 = [s.ex, s.ey];
+    const q = (t) => [(1 - t) * (1 - t) * P0[0] + 2 * (1 - t) * t * P1[0] + t * t * P2[0], (1 - t) * (1 - t) * P0[1] + 2 * (1 - t) * t * P1[1] + t * t * P2[1]];
+    const n = 8; cx.beginPath();
+    for (let i = 0; i <= n; i++) { const pt = q(p * i / n); i ? cx.lineTo(X(pt), Y(pt)) : cx.moveTo(X(pt), Y(pt)); }
+    cx.strokeStyle = o.line; cx.globalAlpha = o.alpha; cx.lineWidth = Math.max(o.min || .8, s.w * S * (o.thin || 1)); cx.stroke();
+    if (o.dash) continue;
+    if (s.tip && p >= 1 && o.leaf > 0) {
+      const k = clamp((g - s.t0 - s.dur) * 10, 0, 1) * o.leaf, R = S * .028 * (.7 + (s.s % 5) * .12) * ease.back(k), e = q(1);
+      if (R > .5) { const b = blot(s.c, S * .028 * 1.3, s.s); cx.globalAlpha = o.alpha * Math.min(1, k * 1.4); cx.drawImage(b, X(e) - R * 1.3, Y(e) - R * 1.3, R * 2.6, R * 2.6); }
     }
-    if (mode.own > 0) {
-      x.globalAlpha = mode.own;
-      for (const [a, b, c, d, dep] of segs) { x.strokeStyle = dep < 2 ? INK : SOFT; x.lineWidth = Math.max(1, S * 0.03 / (1 + dep * 0.7)); x.beginPath(); x.moveTo(a, b); x.quadraticCurveTo((a + c) / 2 + (d - b) * 0.18, (b + d) / 2 - (c - a) * 0.18, c, d); x.stroke(); }
-      let i = 0;
-      for (const [, , c, d, dep] of segs) {
-        if (dep < P.depth) continue;
-        const col = P.pal[i++ % P.pal.length], rr = S * (0.012 + (i % 3) * 0.006);
-        x.fillStyle = col; x.beginPath(); x.arc(c, d, rr, 0, TAU); x.fill();
-        if (i % 2) { x.strokeStyle = INK; x.lineWidth = 1; x.beginPath(); x.arc(c, d, rr * 1.7, 0, TAU); x.stroke(); }
-        if (i % 4 === 0) { x.fillStyle = NIGHT; x.beginPath(); x.arc(c, d, rr * 0.4, 0, TAU); x.fill(); }
+  }
+  cx.globalAlpha = 1;
+}
+function clock(el) {
+  const box = el.querySelector('.cv'); box.classList.add('lab');
+  const inp = el.querySelector('input'), val = el.querySelector('.val'), ctl = el.querySelector('.ctl');
+  const stops = ['A day', 'A week', 'A month', 'Three months', 'Six months', 'A year', 'Two years', 'Three years'];
+  const ORIG = growTree(11, { depth: 6, kids: 2, extra: .25, spread: .52, jit: .3, shrink: .77, lean: 0, len: .26, w: .034, wild: 1, pal: ['#B0322A', '#D9A441', '#E3A9A0', '#C96A2B'] });
+  const OWN = growTree(37, { depth: 7, kids: 2, extra: .4, spread: .7, jit: .55, shrink: .74, lean: .1, len: .22, w: .032, wild: 1.6, pal: ['#2F7F7A', '#3F5BA9', '#D9A441', '#6E8B5E', '#8FB7C9'] });
+  const T = new Spring(0, 60, 15);
+  const play = h('button', 'bt', 'Let three years pass'); play.type = 'button'; ctl.append(play);
+  const caps = h('div', 'lab-caps'); caps.innerHTML = '<p class="lab-k">The idea that came first</p><p class="lab-k" aria-live="polite"></p>'; box.append(caps);
+  const cap2 = caps.children[1];
+  let playing = 0, lastStop = -1;
+  function setGoal(v, now) { T.set(v, now); const i = Math.round(v * (stops.length - 1)); inp.setAttribute('aria-valuetext', stops[i]); st.wake(); }
+  inp.addEventListener('input', () => { playing = 0; play.textContent = 'Let three years pass'; setGoal(inp.value / 100); });
+  play.addEventListener('click', () => { if (playing) { playing = 0; play.textContent = 'Let three years pass'; return; } if (+inp.value >= 99) { inp.value = 0; T.set(0, true); } playing = 1; play.textContent = 'Pause'; st.wake(); });
+  const st = stage(box, {
+    height: w => w < 640 ? w * 1.9 : w * .5,
+    draw(s, dt) {
+      const { cx, w, h: H, t } = s, n = w < 640;
+      if (playing) { const v = Math.min(100, +inp.value + dt * 100 / 9); inp.value = v; T.set(v / 100); if (v >= 100) { playing = 0; play.textContent = 'Let three years pass'; } }
+      T.step(dt);
+      const e = clamp(T.x, 0, 1), gap = n ? 20 : w * .04, cw = n ? w : (w - gap) / 2, chh = n ? (H - gap) / 2 : H;
+      cx.clearRect(0, 0, w, H);
+      const A = [0, 0], B = n ? [0, chh + gap] : [cw + gap, 0];
+      [A, B].forEach(p => { card(cx, p[0], p[1], cw, chh); grain(cx, p[0], p[1], cw, chh, .13); });
+      const S = Math.min(cw, chh) * .98, sway = RM ? 0 : Math.sin(t * .9) * 1;
+      cx.save(); cx.beginPath(); cx.rect(A[0], A[1], cw, chh); cx.clip();
+      drawTree(cx, ORIG, A[0] + cw / 2, A[1] + chh * .93, S * .86, 1, { line: '#2A231C', alpha: 1, leaf: 1, sway });
+      cx.restore();
+      cx.save(); cx.beginPath(); cx.rect(B[0], B[1], cw, chh); cx.clip();
+      const trace = 1 - ease.out(clamp(e * 1.6, 0, 1));
+      if (trace > .01) {
+        cx.setLineDash([S * .012, S * .01]);
+        drawTree(cx, ORIG.filter(q => q.dep < 5), B[0] + cw / 2 + 1.5, B[1] + chh * .93 - 1, S * .86, 1, { line: '#6E7FA8', alpha: .85 * trace, leaf: 0, thin: .18, min: 1, dash: 1 });
+        cx.setLineDash([]);
       }
-      x.globalAlpha = 1;
+      drawTree(cx, OWN, B[0] + cw / 2, B[1] + chh * .93, S * .96, e, { line: '#2A231C', alpha: 1, leaf: 1, sway });
+      cx.restore();
+      cx.font = `500 ${n ? 13 : 14}px "Inter Tight",sans-serif`; cx.fillStyle = '#6B6457'; cx.textAlign = 'left';
+      const si = Math.round(e * (stops.length - 1));
+      cx.fillText(stops[si], B[0] + 16, B[1] + 26);
+      const msg = e < .2 ? 'A copy: the outline, nothing inside' : e < .7 ? 'Something is being digested' : 'A new form that remembers its source';
+      if (si !== lastStop) { lastStop = si; val.textContent = 'Time with the idea: ' + stops[si].toLowerCase(); }
+      if (cap2.textContent !== msg) { cap2.textContent = msg; cap2.classList.toggle('on', e >= .2); }
+      return playing || Math.abs(T.x - T.t) > .001;
     }
-  }
-  const ORIG = { seed: 11, depth: 6, kids: 2, spread: 0.5, jit: 0.25, shrink: 0.76, lean: 0, pal: [GOLD, SEAL, '#E3A9A0', '#2F7F7A'] };
-  st.draw = () => {
-    if (st.w < 40) return;
-    const { x, w, h } = st; x.clearRect(0, 0, w, h); x.fillStyle = PAPER2; x.fillRect(0, 0, w, h);
-    const narrow = w < 640, S = narrow ? Math.min(w * 0.8, h * 0.42) : Math.min(w * 0.38, h * 0.78);
-    const A = narrow ? [w / 2, h * 0.25] : [w * 0.27, h * 0.48], B = narrow ? [w / 2, h * 0.73] : [w * 0.73, h * 0.48];
-    drawOrganism(x, A[0], A[1], S, ORIG, { flat: 0, own: 1 });
-    const e = t * t * (3 - 2 * t);
-    const COPY = { seed: 24, depth: 6, kids: 2, spread: 0.5 + e * 0.35, jit: 0.25 + e * 0.5, shrink: 0.76 - e * 0.08, lean: e * 0.22, pal: ['#2F7F7A', '#3F5BA9', '#D9A441', '#E3A9A0'] };
-    const flatCol = '#8B93B5';
-    if (e < 0.98) drawOrganism(x, B[0], B[1], S, { ...ORIG, depth: 4 }, { flat: 1 - e, flatCol, own: 0 });
-    if (e > 0.02) drawOrganism(x, B[0], B[1], S, COPY, { flat: 0, own: e });
-    const fs = narrow ? 14 : 16;
-    label(x, 'The idea that came first', A[0], narrow ? h * 0.47 + 8 : h * 0.95, fs, MUTE, 'center');
-    label(x, e < 0.35 ? 'A copy: the outline, nothing inside' : e < 0.75 ? 'Something is being digested' : 'A new form that remembers its source', B[0], narrow ? h * 0.98 : h * 0.95, fs, e < 0.35 ? MUTE : GOLD, 'center');
-    val.textContent = 'Time with the idea: ' + stops[Math.round(t * (stops.length - 1))];
-  };
-  // the picture follows the slider with a little weight, so growth reads as growth
-  const follow = () => { t += (goal - t) * 0.16; if (Math.abs(goal - t) < 0.002) t = goal; st.draw(); raf = t === goal ? 0 : requestAnimationFrame(follow); };
-  inp.addEventListener('input', () => { goal = inp.value / 100; inp.setAttribute('aria-valuetext', stops[Math.round(goal * (stops.length - 1))]); if (RM) { t = goal; st.draw(); } else if (!raf) raf = requestAnimationFrame(follow); });
+  });
+  st.live = !RM;
+  caps.style.setProperty('--n', 1);
 }
 
 /* Study 2: four parameters */
+function hollow(cx, x0, y0, s, p, a = 1) {
+  cx.save(); cx.globalAlpha = a; cx.translate(x0 + s / 2, y0 + s / 2);
+  cx.fillStyle = '#F4EEDF'; cx.fillRect(-s / 2, -s / 2, s, s);
+  cx.beginPath(); cx.rect(-s / 2, -s / 2, s, s); cx.clip();
+  const hue = p.hue, sz = p.size, R = s * .27 * sz;
+  const g = cx.createRadialGradient(-R * .35, -R * .4, R * .1, 0, 0, R);
+  g.addColorStop(0, `hsl(${hue},75%,74%)`); g.addColorStop(.55, `hsl(${(hue + 30) % 360},62%,54%)`); g.addColorStop(1, `hsl(${(hue + 60) % 360},64%,36%)`);
+  cx.fillStyle = 'rgba(0,0,0,.12)'; cx.beginPath(); cx.ellipse(R * .12, R * 1.08, R * .9, R * .16, 0, 0, TAU); cx.fill();
+  cx.fillStyle = g; cx.beginPath(); cx.arc(0, 0, R, 0, TAU); cx.fill();
+  cx.rotate(p.rot);
+  const n = p.count, whole = Math.floor(n), frac = n - whole;
+  for (let i = 0; i < Math.ceil(n); i++) {
+    const aa = i / Math.max(1, n) * TAU, d = s * (.2 + .18 * sz), al = i < whole ? 1 : frac;
+    cx.globalAlpha = a * al;
+    cx.fillStyle = `hsl(${(hue + 180 + i * 7) % 360},58%,${46 + (i % 3) * 8}%)`;
+    cx.beginPath(); cx.ellipse(Math.cos(aa) * d, Math.sin(aa) * d, s * .052 * sz, s * .022 * sz, aa, 0, TAU); cx.fill();
+  }
+  cx.globalAlpha = a;
+  cx.strokeStyle = 'rgba(29,42,82,.5)'; cx.lineWidth = Math.max(1, s * .006);
+  for (let k = -3; k <= 3; k++) { cx.beginPath(); cx.moveTo(-s, k * s * .09); cx.lineTo(s, k * s * .09 + s * .2); cx.stroke(); }
+  cx.restore();
+}
 function knobs(el) {
-  const ins = [...el.querySelectorAll('input')], val = el.querySelector('.val');
-  const p = { hue: 200, count: 8, size: 1, rot: 0 }; let run = 0;
-  const st = mount(el, w => w < 640 ? 1.05 : 0.42);
-  const read = () => { p.hue = +ins[0].value; p.count = +ins[1].value; p.size = ins[2].value / 100; p.rot = ins[3].value / 100 * TAU; };
-  st.draw = () => {
-    if (st.w < 40) return;
-    const { x, w, h } = st; x.fillStyle = PAPER2; x.fillRect(0, 0, w, h);
-    const cols = w < 640 ? 3 : 6, rows = w < 640 ? 3 : 2, gap = 12;
-    const s = Math.min((w - gap * (cols + 1)) / cols, (h - gap * (rows + 1)) / rows);
-    const ox = (w - (cols * s + (cols - 1) * gap)) / 2, oy = (h - (rows * s + (rows - 1) * gap)) / 2;
-    let k = 0;
-    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++, k++) {
-      const q = { hue: (p.hue + k * 9) % 360, count: p.count, size: p.size * (0.92 + (k % 3) * 0.05), rot: p.rot + k * 0.05 };
-      hollow(x, ox + i * (s + gap) + s / 2, oy + j * (s + gap) + s / 2, s, q);
+  const box = el.querySelector('.cv'); box.classList.add('lab');
+  const ins = [...el.querySelectorAll('input')], val = el.querySelector('.val'), [bShuf] = el.querySelectorAll('.bt');
+  const stackB = h('button', 'bt', 'Stack them'); stackB.type = 'button'; bShuf.after(stackB);
+  const P = { hue: new Spring(200, 120, 20), count: new Spring(8, 120, 20), size: new Spring(1, 120, 20), rot: new Spring(0, 120, 20) };
+  const stack = new Spring(0, 90, 18);
+  const foot = h('div', 'lab-foot'); foot.innerHTML = '<span class="lab-k">Twelve outputs. Move anything you like.</span>'; box.append(foot);
+  const fmsg = foot.firstChild;
+  const read = () => { P.hue.set(+ins[0].value); P.count.set(+ins[1].value); P.size.set(ins[2].value / 100); P.rot.set(ins[3].value / 100 * TAU); st.wake(); };
+  ins.forEach(i => i.addEventListener('input', read));
+  bShuf.addEventListener('click', () => { ins[0].value = Math.random() * 360; ins[1].value = 4 + Math.round(Math.random() * 12); ins[2].value = 70 + Math.random() * 60; ins[3].value = Math.random() * 100; read(); });
+  stackB.addEventListener('click', () => {
+    const on = stack.t < .5; stack.set(on ? 1 : 0); stackB.textContent = on ? 'Spread them' : 'Stack them'; stackB.classList.toggle('on', on);
+    fmsg.innerHTML = on ? 'Laid on top of each other, the twelve <em>line up almost exactly</em>. One picture, twelve prices.' : 'Twelve outputs. Move anything you like.'; st.wake();
+  });
+  const st = stage(box, {
+    height: w => w < 640 ? (w - 16) / 3 * 4 + 24 : (w - 50) / 6 * 2 + 10,
+    draw(s, dt) {
+      const { cx, w, h: H } = s, n = w < 640, cols = n ? 3 : 6, rows = 12 / cols, gap = 10;
+      let more = false; for (const k in P) if (P[k].step(dt)) more = true; if (stack.step(dt)) more = true;
+      const cs = (w - gap * (cols - 1)) / cols, k = clamp(stack.x, 0, 1.1), cxm = w / 2 - cs / 2, cym = H / 2 - cs / 2;
+      cx.clearRect(0, 0, w, H);
+      for (let i = 0; i < 12; i++) {
+        const gx = (i % cols) * (cs + gap), gy = Math.floor(i / cols) * (cs + gap);
+        const ki = clamp(k * 1.25 - i * .02, 0, 1), e = ease.io(clamp(ki, 0, 1));
+        const big = n ? 1.6 : Math.min(1.9, (H - 20) / cs), sz = cs * mix(1, big, e), x = mix(gx, w / 2 - sz / 2, e), y = mix(gy, H / 2 - sz / 2, e), q = { hue: (P.hue.x + i * 9) % 360, count: P.count.x, size: P.size.x * (.92 + (i % 3) * .05), rot: P.rot.x + i * .05 };
+        cx.save(); if (e < .98) { cx.shadowColor = 'rgba(0,0,0,.3)'; cx.shadowBlur = 16; cx.shadowOffsetY = 8; } hollow(cx, x, y, sz, q, mix(1, .2, e)); cx.restore();
+      }
+      if (k > .9) { const big = n ? 1.6 : Math.min(1.9, (H - 20) / cs), sz = cs * big; cx.strokeStyle = GOLD; cx.lineWidth = 1.5; cx.strokeRect(w / 2 - sz / 2 - 6, H / 2 - sz / 2 - 6, sz + 12, sz + 12); }
+      val.textContent = '12 outputs, one picture';
+      return more;
     }
-    val.textContent = `${cols * rows} outputs, one picture`;
-  };
-  ins.forEach(i => i.addEventListener('input', () => { cancelAnimationFrame(run); read(); st.draw(); }));
-  el.querySelector('.bt').addEventListener('click', () => {
-    const from = ins.map(i => +i.value), to = [Math.random() * 360, 4 + Math.random() * 12, 70 + Math.random() * 60, Math.random() * 100], t0 = performance.now();
-    cancelAnimationFrame(run);
-    const go = now => { const k = RM ? 1 : Math.min(1, (now - t0) / 450), e = 1 - Math.pow(1 - k, 3); ins.forEach((i, n) => { i.value = from[n] + (to[n] - from[n]) * e; }); read(); st.draw(); if (k < 1) run = requestAnimationFrame(go); };
-    run = requestAnimationFrame(go);
   });
   read();
 }
 
 /* Study 3: the feed */
 function feed(el) {
-  const list = el.querySelector('.feed'), val = el.querySelector('.val'), [bSale, bThought, bClear] = el.querySelectorAll('.bt');
+  const wrap = el.querySelector('.feedwrap'), list = el.querySelector('.feed'), val = el.querySelector('.val'), [bSale, bThought, bClear] = el.querySelectorAll('.bt');
+  wrap.classList.add('feed2');
+  const side = h('aside', 'feedside'); side.innerHTML = '<p class="lab-k">Share of the screen</p><div class="fs-bar"><i></i><b></b></div><dl><div><dt>Sales</dt><dd>0%</dd></div><div><dt>Thoughts</dt><dd>0%</dd></div></dl><p class="lab-k fs-n"></p>';
+  wrap.append(side);
+  const bar = side.querySelector('.fs-bar i'), bar2 = side.querySelector('.fs-bar b'), dds = side.querySelectorAll('dd'), note = side.querySelector('.fs-n');
   const sale = ['New drop. Live now.', 'Minting now. Link below.', 'Only a few left.', 'Floor is moving. Don’t miss it.', 'Out now. Grab one.', 'Last call.', 'Just listed.', 'Minting today.'];
   const notes = [
     'Three weeks on one problem: how wet pigment should bleed into paper that is already wet. Here are the failed versions and what each one taught me.',
     'This series began with a hand drawing from 2019. The engine came later, to find out what the drawing was trying to become.',
     'I learned this from a painter I admire. Here is their work, and here is where my road turned away from theirs.',
-    'The tenth version of the rule that decides where a line stops. The earlier nine are below, in order.'
-  ];
-  let posts = 0, thoughts = 0, si = 0, ni = 0;
+    'The tenth version of the rule that decides where a line stops. The earlier nine are below, in order.'];
+  let posts = 0, thoughts = 0, si = 0, ni = 0, clock = 0;
   const thumb = (seed, kind) => {
-    const c = document.createElement('canvas'), d = Math.min(2, devicePixelRatio || 1), S = 76;
-    c.width = c.height = S * d; c.style.width = c.style.height = S + 'px';
+    const c = h('canvas'), d = Math.min(2, devicePixelRatio || 1), S = 64; c.width = c.height = S * d;
     const x = c.getContext('2d'); x.setTransform(d, 0, 0, d, 0, 0);
-    if (kind === 'sale') hollow(x, S / 2, S / 2, S, { hue: seed * 47 % 360, count: 8, size: 1, rot: seed * 0.3 });
-    else {
-      x.fillStyle = '#F4EEDF'; x.fillRect(0, 0, S, S); const r = rng(seed * 31 + 5);
-      x.strokeStyle = '#1D2A52'; x.lineWidth = 0.8;
-      for (let i = 0; i < 9; i++) { x.beginPath(); let px = 8 + r() * 60, py = 8 + r() * 60; x.moveTo(px, py); for (let k = 0; k < 5; k++) { px += (r() - 0.5) * 30; py += (r() - 0.5) * 30; x.lineTo(Math.max(4, Math.min(72, px)), Math.max(4, Math.min(72, py))); } x.stroke(); }
-      x.fillStyle = SEAL; x.fillRect(58, 58, 10, 10);
-    }
+    if (kind === 'sale') hollow(x, 0, 0, S, { hue: seed * 47 % 360, count: 8, size: 1, rot: seed * .3 });
+    else { x.fillStyle = CREAM; x.fillRect(0, 0, S, S); const r = rng(seed * 31 + 5); x.strokeStyle = '#1D2A52'; x.lineWidth = .8; for (let i = 0; i < 9; i++) { x.beginPath(); let px = 8 + r() * 48, py = 8 + r() * 48; x.moveTo(px, py); for (let k = 0; k < 5; k++) { px = clamp(px + (r() - .5) * 26, 4, 60); py = clamp(py + (r() - .5) * 26, 4, 60); x.lineTo(px, py); } x.stroke(); } x.fillStyle = SEAL; x.fillRect(48, 48, 9, 9); }
     return c;
   };
+  function measure() {
+    const top = wrap.getBoundingClientRect().top, lim = wrap.clientHeight; let a = 0, b = 0;
+    list.querySelectorAll('li').forEach(li => { const r = li.getBoundingClientRect(), y0 = Math.max(0, r.top - top), y1 = Math.min(lim * .86, r.bottom - top), v = Math.max(0, y1 - y0); if (li.classList.contains('note')) b += v; else a += v; });
+    const t = a + b || 1, pa = a / t, pb = b / t;
+    bar.style.transform = `scaleX(${pa})`; bar2.style.transform = `scaleX(${pb})`; bar2.style.left = (pa * 100) + '%';
+    dds[0].textContent = Math.round(pa * 100) + '%'; dds[1].textContent = Math.round(pb * 100) + '%';
+    note.textContent = thoughts ? (pb > .01 ? 'The thought is still on screen.' : 'The thought has been pushed out of sight.') : 'No thoughts posted yet.';
+  }
   const add = kind => {
-    const li = document.createElement('li'); li.className = 'post ' + kind;
-    const body = document.createElement('div'); body.className = 'pb';
-    const who = document.createElement('span'); who.className = 'who'; who.textContent = kind === 'sale' ? 'An artist' : 'An artist, thinking out loud';
-    const p = document.createElement('p'); p.textContent = kind === 'sale' ? sale[si++ % sale.length] : notes[ni++ % notes.length];
-    body.append(who, p);
-    if (kind === 'sale') { const pr = document.createElement('span'); pr.className = 'price'; pr.textContent = (0.02 + (si % 5) * 0.015).toFixed(3) + ' ETH'; body.append(pr); }
-    li.append(thumb(posts + thoughts + 3, kind), body);
-    list.prepend(li);
-    while (list.children.length > 7) list.lastChild.remove();
+    const first = new Map(); list.querySelectorAll('li').forEach(li => first.set(li, li.getBoundingClientRect().top));
+    const li = h('li', 'post ' + kind), body = h('div', 'pb');
+    const n = kind === 'sale' ? posts : thoughts, likes = kind === 'sale' ? 12 + (si * 37) % 90 : 1 + (ni % 3);
+    body.innerHTML = `<span class="who"><b>An artist</b> <span>@an_artist</span> <time>now</time></span>`;
+    const p = h('p'); p.textContent = kind === 'sale' ? sale[si++ % sale.length] : notes[ni++ % notes.length]; body.append(p);
+    const meta = h('span', 'meta'); meta.innerHTML = (kind === 'sale' ? `<span class="price">${(0.02 + (si % 5) * 0.015).toFixed(3)} ETH</span>` : '') + `<span class="likes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.1A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.8c0 5.5-7.5 10.1-7.5 10.1z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><b>0</b></span>`;
+    body.append(meta);
+    li.append(thumb(posts + thoughts + 3, kind), body); list.prepend(li);
+    li._t = clock; li._goal = likes;
     if (kind === 'sale') posts++; else thoughts++;
+    const lb = meta.querySelector('.likes b'); count(lb, likes, v => Math.round(v), 1800);
+    if (!RM) {
+      li.animate([{ opacity: 0, transform: 'translateY(-14px) scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.23,1,.32,1)' });
+      list.querySelectorAll('li').forEach(o => { const a = first.get(o); if (a == null) return; const b = o.getBoundingClientRect().top; if (a !== b) o.animate([{ transform: `translateY(${a - b}px)` }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.23,1,.32,1)' }); });
+    }
+    while (list.children.length > 8) list.lastChild.remove();
     val.textContent = `${posts} sales ${posts === 1 ? 'post' : 'posts'}, ${thoughts} ${thoughts === 1 ? 'thought' : 'thoughts'}`;
+    setTimeout(measure, 450);
   };
+  setInterval(() => { clock++; list.querySelectorAll('time').forEach((t, i) => { const li = t.closest('li'), m = clock - li._t; t.textContent = m < 1 ? 'now' : m + 'm'; }); }, 2600);
   bSale.addEventListener('click', () => add('sale'));
   bThought.addEventListener('click', () => add('note'));
   bClear.addEventListener('click', () => { list.textContent = ''; posts = thoughts = 0; si = ni = 0; for (let i = 0; i < 4; i++) add('sale'); });
   for (let i = 0; i < 4; i++) add('sale');
   if (!RM) {
     let auto = 0;
-    const io = new IntersectionObserver(es => es.forEach(e => {
-      clearInterval(auto);
-      if (e.isIntersecting) auto = setInterval(() => { if (posts < 40) add('sale'); }, 2600);
-    }), { threshold: 0.4 });
-    io.observe(el);
-    [bSale, bThought, bClear].forEach(b => b.addEventListener('click', () => { clearInterval(auto); io.disconnect(); }));
+    new IntersectionObserver(es => es.forEach(e => { clearInterval(auto); if (e.isIntersecting) auto = setInterval(() => { if (posts < 60) add('sale'); }, 2400); }), { threshold: .4 }).observe(el);
   }
 }
 
 /* Study 4: written forever */
+function hex(n, r) { let s = '0x'; for (let i = 0; i < n; i++) s += '0123456789abcdef'[(r() * 16) | 0]; return s; }
 function chain(el) {
+  const box = el.querySelector('.cv'); box.classList.add('lab', 'chainbox');
   const val = el.querySelector('.val'), [bMint, bDel] = el.querySelectorAll('.bt');
-  const blocks = [];
-  let shake = 0, msg = '', msgT = 0, raf = 0, made = 0;
-  const st = mount(el, w => w < 640 ? 0.9 : 0.34);
+  const row = h('ol', 'chain'), toast = h('p', 'chain-toast'); toast.setAttribute('role', 'status');
+  box.append(row, toast);
+  const r = rng(77); let made = 0, prev = hex(12, r), height = 18402113;
   const start = new Date(2026, 8, 22);
-  const mint = () => {
-    const d = new Date(start.getTime() + made * 86400000 * 37);
-    blocks.push({ seed: 13 + made * 7, date: d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }), born: performance.now() });
-    made++; loop();
-  };
-  const loop = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); };
-  const tick = now => {
-    st.draw(now);
-    const busy = blocks.some(b => now - b.born < 600) || now < shake || now < msgT;
-    if (busy && !RM) raf = requestAnimationFrame(tick);
-  };
-  st.draw = now => {
-    if (st.w < 40) return;
-    now = now || performance.now();
-    const { x, w, h } = st; x.fillStyle = NIGHT; x.fillRect(0, 0, w, h);
-    const narrow = w < 640, cols = narrow ? 3 : 7, bw = Math.min(130, (w - 40) / cols - 14), bh = bw + 40, gap = 14;
-    const rows = Math.ceil(Math.max(1, blocks.length) / cols);
-    const oy = Math.max(24, (h - rows * (bh + gap) - 40) / 2);
-    const vis = blocks.slice(-cols * Math.max(1, Math.floor((h - 60) / (bh + gap))));
-    vis.forEach((b, i) => {
-      const row = Math.min(cols, vis.length), cx = (w - (row * bw + (row - 1) * gap)) / 2 + (i % cols) * (bw + gap), cy = oy + Math.floor(i / cols) * (bh + gap);
-      const k = RM ? 1 : Math.min(1, (now - b.born) / 600), ease = 1 - Math.pow(1 - k, 3);
-      const sx = now < shake && b === blocks[blocks.length - 1] ? Math.sin(now / 28) * 6 * (shake - now) / 500 : 0;
-      x.save(); x.globalAlpha = ease; x.translate(cx + sx, cy + (1 - ease) * -24);
-      x.strokeStyle = 'rgba(241,233,214,.35)'; x.lineWidth = 1; x.strokeRect(0, 0, bw, bh);
-      hollow(x, bw / 2, bw / 2 + 6, bw - 12, { hue: b.seed * 41 % 360, count: 6 + b.seed % 6, size: 1, rot: b.seed });
-      label(x, b.date, 6, bh - 22, 13, SOFT);
-      label(x, 'Chista', 6, bh - 6, 13, GOLD, 'left', 600);
-      x.restore();
-      if (i % cols) { x.strokeStyle = 'rgba(201,162,75,.6)'; x.beginPath(); x.moveTo(cx - gap, cy + bh / 2); x.lineTo(cx, cy + bh / 2); x.stroke(); }
-    });
-    if (!blocks.length) label(x, 'Nothing minted yet.', w / 2, h / 2, 15, MUTE, 'center');
-    if (now < msgT) { x.globalAlpha = Math.min(1, (msgT - now) / 400); label(x, msg, w / 2, h - 18, narrow ? 14 : 16, INK, 'center', 600); x.globalAlpha = 1; }
-    val.textContent = `${blocks.length} on chain, 0 removed`;
-  };
-  bMint.addEventListener('click', mint);
+  function mint(instant) {
+    const d = new Date(start.getTime() + made * 86400000 * 37), seed = 13 + made * 7, hs = hex(12, r);
+    const li = h('li', 'blk');
+    const c = h('canvas'), dp = Math.min(2, devicePixelRatio || 1), S = 120; c.width = c.height = S * dp; c.getContext('2d').setTransform(dp, 0, 0, dp, 0, 0);
+    hollow(c.getContext('2d'), 0, 0, S, { hue: seed * 41 % 360, count: 6 + seed % 6, size: 1, rot: seed });
+    li.innerHTML = `<span class="lnk" aria-hidden="true"></span>`;
+    li.append(c);
+    const dl = h('dl'); dl.innerHTML = `<div><dt>Block</dt><dd>${(height + made * 214337).toLocaleString('en-US')}</dd></div><div><dt>Date</dt><dd>${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</dd></div><div><dt>Owner</dt><dd class="own">Chista</dd></div><div><dt>Prev</dt><dd class="hx pv">${prev.slice(0, 8)}…</dd></div><div><dt>Hash</dt><dd class="hx me"></dd></div>`;
+    li.append(dl); row.append(li);
+    const me = dl.querySelector('.me'), full = hs.slice(0, 8) + '…';
+    if (instant || RM) me.textContent = full; else { let i = 0; const ty = setInterval(() => { me.textContent = full.slice(0, ++i); if (i >= full.length) clearInterval(ty); }, 38); li.animate([{ opacity: 0, transform: 'translateX(24px)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.23,1,.32,1)' }); }
+    prev = hs; made++;
+    row.scrollTo({ left: row.scrollWidth, behavior: instant || RM ? 'auto' : 'smooth' });
+    val.textContent = `${made} on chain, 0 removed`;
+  }
+  let tt = 0;
+  bMint.addEventListener('click', () => mint(false));
   bDel.addEventListener('click', () => {
-    if (!blocks.length) return;
-    shake = performance.now() + 500; msg = 'It stays. Attached to your name.'; msgT = performance.now() + 2200; loop();
-    if (RM) st.draw(msgT - 1);
+    const items = row.querySelectorAll('.blk'); if (!items.length) return;
+    const last = items[items.length - 1];
+    if (!RM) last.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-7px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(2px)' }, { transform: 'none' }], { duration: 460, easing: 'ease-out' });
+    last.classList.remove('deny'); void last.offsetWidth; last.classList.add('deny');
+    items.forEach((b, i) => { b.querySelector('.pv').classList.remove('glow'); void b.offsetWidth; b.querySelector('.pv').style.animationDelay = (i * 70) + 'ms'; b.querySelector('.pv').classList.add('glow'); });
+    toast.textContent = 'It stays. Attached to your name.'; toast.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => toast.classList.remove('on'), 2600);
   });
-  for (let i = 0; i < 3; i++) { mint(); blocks[i].born = -1e6; }
+  for (let i = 0; i < 3; i++) mint(true);
 }
 
 const MAP = { clock, knobs, feed, chain };
