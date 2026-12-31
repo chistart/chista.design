@@ -259,6 +259,7 @@ function wipeOff() { const w = $('#wipe'); w.className = 'out'; setTimeout(() =>
 let introOn = false;
 function intro() {
   const el = $('#welcome'); let seen = false; try { seen = sessionStorage.getItem('ci') === '1'; } catch (e) {}
+  if (/[?&]welcome/.test(location.search)) seen = false;
   if (seen || location.hash.slice(1) || !window.Welcome) { el.remove(); return; }
   introOn = true; el.hidden = false; document.documentElement.style.overflow = 'hidden';
   Welcome(el, () => { introOn = false; try { sessionStorage.setItem('ci', '1'); } catch (e) {}
